@@ -1,0 +1,134 @@
+html, body {
+    height: 100%;
+    margin: 0;
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    background: #f4f5f7;
+}
+
+.page {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+.app-header {
+    display: flex;
+    align-items: center;
+    padding: 1rem 1.5rem;
+    background: #1f2933;
+    color: #ffffff;
+}
+
+.app-header h1 {
+    font-size: 1.25rem;
+    margin: 0;
+    font-weight: 600;
+}
+
+.app-main {
+    flex: 1;
+    padding: 1.5rem;
+    max-width: 1100px;
+    width: 100%;
+    margin: 0 auto;
+    box-sizing: border-box;
+}
+
+.app-footer {
+    text-align: center;
+    padding: 0.75rem;
+    color: #64748b;
+}
+
+.rz-mt-4 { margin-top: 1rem; }
+.rz-mb-2 { margin-bottom: 0.5rem; }
+
+.note-display {
+    text-align: center;
+}
+
+.note-letter {
+    font-weight: 700;
+    color: #2563eb;
+    letter-spacing: 0.02em;
+}
+
+/* ---- Piano keyboard ---- */
+.piano-wrap {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+}
+
+.piano-inner {
+    position: relative;
+    width: 100%;
+    max-width: 720px;
+}
+
+.piano-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.piano-key {
+    stroke: #333;
+    stroke-width: 1;
+    transition: fill 120ms ease;
+}
+
+.piano-key-white {
+    fill: #ffffff;
+}
+
+.piano-key-black {
+    fill: #1f2933;
+}
+
+.piano-key-tonic.piano-key-white {
+    fill: #dbeafe;
+}
+
+.piano-key-active.piano-key-white {
+    fill: #22c55e;
+}
+
+.piano-key-clickable {
+    cursor: pointer;
+}
+
+.piano-key-label {
+    position: absolute;
+    top: 87%;
+    transform: translate(0, -50%);
+    text-align: center;
+    font-size: clamp(10px, 2.6vw, 14px);
+    font-weight: 600;
+    color: #475569;
+    pointer-events: none;
+    user-select: none;
+}
+
+.piano-key-label-active {
+    color: #ffffff;
+}
+
+#blazor-error-ui {
+    background: lightyellow;
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    right: 0.75rem;
+    top: 0.5rem;
+}

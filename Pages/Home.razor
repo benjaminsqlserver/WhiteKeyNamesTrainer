@@ -1,0 +1,486 @@
+@page "/"
+@implements IAsyncDisposable
+@inject WhiteKeyService KeyService
+@inject MidiInteropService Midi
+
+<PageTitle>White Key Note Names Trainer</PageTitle>
+
+<RadzenTabs>
+    <Tabs>
+
+        @* =================== GUIDED TRAINER =================== *@
+        <RadzenTabsItem Text="Guided Trainer" Icon="school">
+            <RadzenStack Gap="1.5rem">
+
+                @* ---------- Controls ---------- *@
+                <RadzenCard>
+                    <RadzenStack Orientation="Orientation.Horizontal" Wrap="FlexWrap.Wrap" Gap="1.5rem" AlignItems="AlignItems.End">
+
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Start note</RadzenText>
+                            <RadzenDropDown TValue="int" Data="@NoteOptions" @bind-Value="@selectedNoteIndex"
+                                            TextProperty="Letter" ValueProperty="LetterIndex"
+                                            Style="width: 160px;" Change="@(_ => RebuildSequence())" />
+                        </RadzenStack>
+
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Octave</RadzenText>
+                            <RadzenNumeric TValue="int" @bind-Value="@octave" Min="2" Max="6" Style="width: 100px;"
+                                           Change="@(_ => RebuildSequence())" />
+                        </RadzenStack>
+
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Span (octaves)</RadzenText>
+                            <RadzenNumeric TValue="int" @bind-Value="@octaveSpan" Min="1" Max="3" Style="width: 100px;"
+                                           Change="@(_ => RebuildSequence())" />
+                        </RadzenStack>
+
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Direction</RadzenText>
+                            <RadzenSelectBar @bind-Value="@direction" TValue="PlaybackDirection" Change="@(_ => RebuildSequence())">
+                                <Items>
+                                    <RadzenSelectBarItem Text="Ascending" Value="@PlaybackDirection.Ascending" />
+                                    <RadzenSelectBarItem Text="Descending" Value="@PlaybackDirection.Descending" />
+                                    <RadzenSelectBarItem Text="Both" Value="@PlaybackDirection.AscendingThenDescending" />
+                                </Items>
+                            </RadzenSelectBar>
+                        </RadzenStack>
+
+                        <RadzenStack Gap="0.25rem" Style="min-width: 220px;">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Tempo: @bpm BPM</RadzenText>
+                            <RadzenSlider TValue="double" @bind-Value="@bpm" Min="40" Max="200" Style="width: 220px;" />
+                        </RadzenStack>
+
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Sound output</RadzenText>
+                            <RadzenDropDown TValue="string" Data="@outputDevices" @bind-Value="@selectedOutputDeviceId"
+                                            TextProperty="Name" ValueProperty="Id"
+                                            Placeholder="Built-in synth (no MIDI device needed)"
+                                            AllowClear="true" Style="width: 260px;" />
+                        </RadzenStack>
+
+                    </RadzenStack>
+
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.75rem" class="rz-mt-4">
+                        <RadzenButton Text="Play" Icon="play_arrow" ButtonStyle="ButtonStyle.Success"
+                                      Disabled="@isPlaying" Click="@PlaySequenceAsync" />
+                        <RadzenButton Text="Stop" Icon="stop" ButtonStyle="ButtonStyle.Danger"
+                                      Disabled="@(!isPlaying)" Click="@StopPlayback" />
+                        <RadzenButton Text="@(practiceMode ? "Practice mode: ON" : "Practice mode: OFF")"
+                                      Icon="piano" ButtonStyle="@(practiceMode ? ButtonStyle.Info : ButtonStyle.Light)"
+                                      Click="@TogglePracticeModeAsync" />
+                        @if (practiceMode)
+                        {
+                            <RadzenDropDown TValue="string" Data="@inputDevices" @bind-Value="@selectedInputDeviceId"
+                                            TextProperty="Name" ValueProperty="Id"
+                                            Placeholder="Select your MIDI keyboard"
+                                            Style="width: 240px;" Change="@OnInputDeviceChanged" />
+                        }
+                    </RadzenStack>
+
+                    @if (!midiSupported)
+                    {
+                        <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" class="rz-mt-4" Shade="Shade.Lighter">
+                            Web MIDI isn't available in this browser (try Chrome or Edge) — playback will use the built-in synth
+                            and practice mode (listening to a real keyboard) is disabled.
+                        </RadzenAlert>
+                    }
+                </RadzenCard>
+
+                @* ---------- Now playing display ---------- *@
+                <RadzenCard class="note-display">
+                    <RadzenStack AlignItems="AlignItems.Center" Gap="0.5rem">
+                        <RadzenText TextStyle="TextStyle.Overline">@currentDirectionLabel</RadzenText>
+                        <RadzenText TextStyle="TextStyle.DisplayH1" class="note-letter">@(currentStep?.Letter ?? "—")</RadzenText>
+                        <RadzenText TextStyle="TextStyle.H5">@(currentStep?.DisplayLabel ?? "")</RadzenText>
+                        <RadzenProgressBar Value="@progressPercent" ShowValue="false" Style="width: 100%; max-width: 480px;" />
+                    </RadzenStack>
+                </RadzenCard>
+
+                @* ---------- Piano keyboard ---------- *@
+                <RadzenCard>
+                    <PianoKeyboard LowestMidi="@keyboardLowestMidi" Octaves="@Math.Max(2, octaveSpan + 1)"
+                                    ActiveNote="@currentStep?.MidiNote"
+                                    TonicPitchClass="@NoteOptions[selectedNoteIndex].SemitoneFromC"
+                                    ShowLabels="true" Clickable="false" />
+                </RadzenCard>
+
+                @* ---------- Full sequence reference table ---------- *@
+                <RadzenCard>
+                    <RadzenText TextStyle="TextStyle.Subtitle1" class="rz-mb-2">
+                        @($"White keys from {NoteOptions[selectedNoteIndex].Letter}{octave} — {currentDirectionLabel}")
+                    </RadzenText>
+                    <RadzenDataGrid Data="@sequence" TItem="NoteStep" AllowVirtualization="false" Density="Density.Compact"
+                                     RowRender="@RowRender">
+                        <Columns>
+                            <RadzenDataGridColumn TItem="NoteStep" Property="Letter" Title="Letter" Width="80px" />
+                            <RadzenDataGridColumn TItem="NoteStep" Property="Octave" Title="Octave" Width="80px" />
+                            <RadzenDataGridColumn TItem="NoteStep" Property="MidiNote" Title="MIDI #" Width="80px" />
+                            <RadzenDataGridColumn TItem="NoteStep" Title="Tonic" Width="70px">
+                                <Template Context="s">
+                                    @(s.IsTonic ? "●" : "")
+                                </Template>
+                            </RadzenDataGridColumn>
+                        </Columns>
+                    </RadzenDataGrid>
+                </RadzenCard>
+
+            </RadzenStack>
+        </RadzenTabsItem>
+
+        @* =================== FLASHCARD QUIZ =================== *@
+        <RadzenTabsItem Text="Flashcard Quiz" Icon="quiz">
+            <RadzenStack Gap="1.5rem">
+
+                <RadzenCard>
+                    <RadzenStack Orientation="Orientation.Horizontal" Wrap="FlexWrap.Wrap" Gap="1.5rem" AlignItems="AlignItems.End">
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Quiz type</RadzenText>
+                            <RadzenSelectBar @bind-Value="@quizMode" TValue="QuizMode" Change="@(_ => NextQuestion())">
+                                <Items>
+                                    <RadzenSelectBarItem Text="Name the key" Value="@QuizMode.NameTheKey" />
+                                    <RadzenSelectBarItem Text="Find the key" Value="@QuizMode.FindTheKey" />
+                                </Items>
+                            </RadzenSelectBar>
+                        </RadzenStack>
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Lowest octave</RadzenText>
+                            <RadzenNumeric TValue="int" @bind-Value="@quizMinOctave" Min="2" Max="6" Style="width: 100px;" />
+                        </RadzenStack>
+                        <RadzenStack Gap="0.25rem">
+                            <RadzenText TextStyle="TextStyle.Subtitle2">Highest octave</RadzenText>
+                            <RadzenNumeric TValue="int" @bind-Value="@quizMaxOctave" Min="2" Max="6" Style="width: 100px;" />
+                        </RadzenStack>
+                        <RadzenButton Text="New Question" Icon="shuffle" ButtonStyle="ButtonStyle.Primary" Click="@NextQuestion" />
+                        <RadzenButton Text="Hear it" Icon="volume_up" ButtonStyle="ButtonStyle.Light" Click="@PlayQuizNoteAsync" />
+                    </RadzenStack>
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="1.5rem" class="rz-mt-4">
+                        <RadzenText TextStyle="TextStyle.Subtitle2">Score: @correctCount / @totalCount</RadzenText>
+                        <RadzenText TextStyle="TextStyle.Subtitle2">Streak: @streak</RadzenText>
+                    </RadzenStack>
+                </RadzenCard>
+
+                <RadzenCard class="note-display">
+                    <RadzenStack AlignItems="AlignItems.Center" Gap="0.5rem">
+                        @if (quizMode == QuizMode.NameTheKey)
+                        {
+                            <RadzenText TextStyle="TextStyle.Subtitle1">Which white key is highlighted?</RadzenText>
+                        }
+                        else
+                        {
+                            <RadzenText TextStyle="TextStyle.Subtitle1">Click the key for:</RadzenText>
+                            <RadzenText TextStyle="TextStyle.DisplayH1" class="note-letter">@(quizTarget?.Letter ?? "—")</RadzenText>
+                        }
+                        @if (quizFeedback == QuizFeedback.Correct)
+                        {
+                            <RadzenAlert AlertStyle="AlertStyle.Success" Variant="Variant.Flat" Shade="Shade.Lighter">Correct — that's @quizTarget?.Letter!</RadzenAlert>
+                        }
+                        else if (quizFeedback == QuizFeedback.Incorrect)
+                        {
+                            <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter">Not quite — that key is @quizTarget?.Letter. Try the next one!</RadzenAlert>
+                        }
+                    </RadzenStack>
+                </RadzenCard>
+
+                <RadzenCard>
+                    <PianoKeyboard LowestMidi="@quizKeyboardLowestMidi" Octaves="@Math.Max(1, quizMaxOctave - quizMinOctave + 1)"
+                                    ActiveNote="@(quizMode == QuizMode.NameTheKey ? quizTarget?.MidiNote : null)"
+                                    ShowLabels="@revealLabels"
+                                    Clickable="@(quizMode == QuizMode.FindTheKey)"
+                                    OnWhiteKeyClick="@OnQuizKeyClicked" />
+                </RadzenCard>
+
+                @if (quizMode == QuizMode.NameTheKey)
+                {
+                    <RadzenCard>
+                        <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-2">Which letter is it?</RadzenText>
+                        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap">
+                            @foreach (var letter in QuizLetterButtons)
+                            {
+                                <RadzenButton Text="@letter" Click="@(() => OnLetterGuessed(letter))"
+                                              ButtonStyle="ButtonStyle.Secondary" Style="width: 3rem;"
+                                              Disabled="@(quizTarget is null || quizFeedback != QuizFeedback.None)" />
+                            }
+                        </RadzenStack>
+                    </RadzenCard>
+                }
+
+            </RadzenStack>
+        </RadzenTabsItem>
+
+    </Tabs>
+</RadzenTabs>
+
+@code {
+    private List<NaturalNoteInfo> NoteOptions => KeyService.Notes.ToList();
+    private static readonly string[] QuizLetterButtons = { "A", "B", "C", "D", "E", "F", "G" };
+
+    // ---------- Guided trainer state ----------
+    private int selectedNoteIndex = 0; // 0=C .. 6=B, doubles as LetterIndex
+    private int octave = 4;
+    private int octaveSpan = 1;
+    private PlaybackDirection direction = PlaybackDirection.Ascending;
+    private double bpm = 100;
+
+    private List<NoteStep> sequence = new();
+    private NoteStep? currentStep;
+    private int currentStepIndex = -1;
+    private double progressPercent = 0;
+
+    private bool isPlaying = false;
+    private CancellationTokenSource? playbackCts;
+
+    private bool midiSupported = false;
+    private List<MidiDeviceInfo> outputDevices = new();
+    private List<MidiDeviceInfo> inputDevices = new();
+    private string? selectedOutputDeviceId;
+    private string? selectedInputDeviceId;
+
+    private bool practiceMode = false;
+    private int expectedPracticeNoteIndex = 0;
+
+    private int keyboardLowestMidi => 12 * (octave + 1); // C of the selected octave
+
+    private string currentDirectionLabel => direction switch
+    {
+        PlaybackDirection.Ascending => "Ascending",
+        PlaybackDirection.Descending => "Descending",
+        _ => "Ascending then Descending"
+    };
+
+    // ---------- Flashcard quiz state ----------
+    private QuizMode quizMode = QuizMode.NameTheKey;
+    private int quizMinOctave = 3;
+    private int quizMaxOctave = 5;
+    private NoteStep? quizTarget;
+    private QuizFeedback quizFeedback = QuizFeedback.None;
+    private bool revealLabels = false;
+    private int correctCount = 0;
+    private int totalCount = 0;
+    private int streak = 0;
+    private readonly Random rng = new();
+    private static readonly string[] LetterByPitchClass = { "C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B" };
+
+    private int quizKeyboardLowestMidi => 12 * (quizMinOctave + 1);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Midi.InitializeAsync();
+        midiSupported = Midi.MidiSupported;
+        Midi.DevicesChanged += OnDevicesChanged;
+        Midi.NoteOnReceived += OnMidiNoteOn;
+
+        if (midiSupported)
+        {
+            outputDevices = await Midi.GetOutputDevicesAsync();
+            inputDevices = await Midi.GetInputDevicesAsync();
+        }
+
+        RebuildSequence();
+        NextQuestion();
+    }
+
+    private void OnDevicesChanged(List<MidiDeviceInfo> devices)
+    {
+        outputDevices = devices;
+        InvokeAsync(StateHasChanged);
+    }
+
+    // ---------- Guided trainer logic ----------
+
+    private void RebuildSequence()
+    {
+        var note = NoteOptions[selectedNoteIndex];
+        sequence = direction switch
+        {
+            PlaybackDirection.Ascending => KeyService.BuildAscending(note, octave, octaveSpan),
+            PlaybackDirection.Descending => KeyService.BuildDescending(note, octave, octaveSpan),
+            _ => KeyService.BuildAscendingThenDescending(note, octave, octaveSpan)
+        };
+        currentStep = null;
+        currentStepIndex = -1;
+        progressPercent = 0;
+        expectedPracticeNoteIndex = 0;
+    }
+
+    private async Task PlaySequenceAsync()
+    {
+        if (isPlaying) return;
+        isPlaying = true;
+        playbackCts = new CancellationTokenSource();
+        var token = playbackCts.Token;
+
+        int noteDurationMs = (int)(60000.0 / bpm);
+
+        try
+        {
+            for (int i = 0; i < sequence.Count; i++)
+            {
+                if (token.IsCancellationRequested) break;
+                currentStepIndex = i;
+                currentStep = sequence[i];
+                progressPercent = (i + 1) * 100.0 / sequence.Count;
+                StateHasChanged();
+
+                await Midi.PlayNoteAsync(selectedOutputDeviceId, currentStep.MidiNote, (int)(noteDurationMs * 0.9));
+                await Task.Delay(noteDurationMs, token);
+            }
+        }
+        catch (TaskCanceledException) { /* stopped by user */ }
+        finally
+        {
+            isPlaying = false;
+            playbackCts?.Dispose();
+            playbackCts = null;
+            StateHasChanged();
+        }
+    }
+
+    private void StopPlayback()
+    {
+        playbackCts?.Cancel();
+        _ = Midi.StopAllAsync(selectedOutputDeviceId);
+    }
+
+    private async Task TogglePracticeModeAsync()
+    {
+        practiceMode = !practiceMode;
+        if (practiceMode)
+        {
+            inputDevices = await Midi.GetInputDevicesAsync();
+            expectedPracticeNoteIndex = 0;
+        }
+        else
+        {
+            await Midi.StopListeningAsync();
+        }
+    }
+
+    private async Task OnInputDeviceChanged()
+    {
+        if (!string.IsNullOrEmpty(selectedInputDeviceId))
+        {
+            await Midi.StartListeningAsync(selectedInputDeviceId);
+        }
+    }
+
+    private void RowRender(RowRenderEventArgs<NoteStep> args)
+    {
+        if (args.Data == currentStep)
+        {
+            args.Attributes["class"] = "rz-background-color-primary-lighter";
+        }
+    }
+
+    // ---------- Shared MIDI input handler (feeds both practice mode and the quiz) ----------
+
+    private void OnMidiNoteOn(int midiNote, int velocity)
+    {
+        bool changed = false;
+
+        if (practiceMode && sequence.Count > 0)
+        {
+            var expected = sequence[expectedPracticeNoteIndex];
+            currentStepIndex = expectedPracticeNoteIndex;
+            currentStep = expected;
+            progressPercent = (expectedPracticeNoteIndex + 1) * 100.0 / sequence.Count;
+
+            if (midiNote == expected.MidiNote)
+            {
+                expectedPracticeNoteIndex = Math.Min(expectedPracticeNoteIndex + 1, sequence.Count - 1);
+            }
+            // Wrong notes simply don't advance — the learner sees the expected note stay highlighted.
+            changed = true;
+        }
+
+        if (quizTarget is not null && quizFeedback == QuizFeedback.None)
+        {
+            // A learner can answer either quiz mode by playing a real key: match by
+            // letter name (ignoring octave) since the point is recognizing note names.
+            string playedLetter = LetterByPitchClass[((midiNote % 12) + 12) % 12];
+            EvaluateQuizGuess(playedLetter == quizTarget.Letter);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    // ---------- Flashcard quiz logic ----------
+
+    private void NextQuestion()
+    {
+        if (quizMaxOctave < quizMinOctave) quizMaxOctave = quizMinOctave;
+
+        int octaveRange = quizMaxOctave - quizMinOctave + 1;
+        int randomOctave = quizMinOctave + rng.Next(octaveRange);
+        var note = NoteOptions[rng.Next(NoteOptions.Count)];
+
+        quizTarget = new NoteStep
+        {
+            MidiNote = note.MidiNoteForOctave(randomOctave),
+            Letter = note.Letter,
+            Octave = randomOctave,
+            IsTonic = false
+        };
+        quizFeedback = QuizFeedback.None;
+        revealLabels = false;
+    }
+
+    private async Task PlayQuizNoteAsync()
+    {
+        if (quizTarget is null) return;
+        await Midi.PlayNoteAsync(selectedOutputDeviceId, quizTarget.MidiNote, 600);
+    }
+
+    private void OnLetterGuessed(string letter)
+    {
+        if (quizTarget is null || quizFeedback != QuizFeedback.None) return;
+        EvaluateQuizGuess(letter == quizTarget.Letter);
+    }
+
+    private void OnQuizKeyClicked(int midiNote)
+    {
+        if (quizTarget is null || quizFeedback != QuizFeedback.None) return;
+        if (quizMode != QuizMode.FindTheKey) return; // keyboard isn't clickable in Name-the-key mode
+        string clickedLetter = LetterByPitchClass[((midiNote % 12) + 12) % 12];
+        EvaluateQuizGuess(clickedLetter == quizTarget.Letter);
+    }
+
+    private void EvaluateQuizGuess(bool isCorrect)
+    {
+        totalCount++;
+        revealLabels = true;
+        if (isCorrect)
+        {
+            correctCount++;
+            streak++;
+            quizFeedback = QuizFeedback.Correct;
+        }
+        else
+        {
+            streak = 0;
+            quizFeedback = QuizFeedback.Incorrect;
+        }
+        StateHasChanged();
+
+        _ = AdvanceAfterDelayAsync();
+    }
+
+    private async Task AdvanceAfterDelayAsync()
+    {
+        await Task.Delay(1200);
+        NextQuestion();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Midi.DevicesChanged -= OnDevicesChanged;
+        Midi.NoteOnReceived -= OnMidiNoteOn;
+        playbackCts?.Cancel();
+        await Midi.StopListeningAsync();
+    }
+}

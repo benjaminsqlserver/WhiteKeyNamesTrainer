@@ -1,0 +1,23 @@
+@inherits LayoutComponentBase
+
+@* Radzen v11 theming: for a standalone WebAssembly app (no App.razor <head>),
+   RadzenTheme is rendered here rather than in a <head> element. *@
+<RadzenTheme Theme="material" />
+<RadzenComponents />
+
+<div class="page">
+    <div class="app-header">
+        <RadzenIcon Icon="piano" style="font-size: 1.6rem; margin-right: .5rem;" />
+        <h1>White Key Note Names Trainer</h1>
+    </div>
+
+    <main class="app-main">
+        @Body
+    </main>
+
+    <footer class="app-footer">
+        <RadzenText TextStyle="TextStyle.Caption">
+            Learn the letter names of the 7 white keys (A-G) &middot; Guided playback &amp; flashcard quiz &middot; Works offline as an installed app
+        </RadzenText>
+    </footer>
+</div>

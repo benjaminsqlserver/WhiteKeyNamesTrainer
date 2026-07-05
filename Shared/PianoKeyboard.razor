@@ -1,0 +1,146 @@
+@* Renders a multi-octave piano keyboard as SVG and highlights the tonic key and
+   whichever note is currently sounding. Letter labels are drawn as HTML overlay
+   elements (not SVG <text>, which Razor cannot compile with attributes) positioned
+   by percentage so they track the keys as the SVG scales. Optionally clickable,
+   so learners without MIDI hardware can still answer flashcard quizzes by tapping
+   keys. *@
+
+<div class="piano-wrap">
+    <div class="piano-inner">
+        <svg viewBox="0 0 @SvgWidth 170" class="piano-svg" xmlns="http://www.w3.org/2000/svg">
+            @* White keys first (background layer) *@
+            @foreach (var wk in WhiteKeys)
+            {
+                <rect x="@wk.X" y="0" width="@WhiteKeyWidth" height="160" rx="4"
+                      class="@GetWhiteKeyClass(wk.Midi)"
+                      @onclick="@(() => OnWhiteKeyClicked(wk.Midi))" />
+            }
+            @* Black keys on top (not part of the white-key trainer, shown for context only) *@
+            @foreach (var bk in BlackKeys)
+            {
+                <rect x="@bk.X" y="0" width="@BlackKeyWidth" height="100" rx="3"
+                      class="piano-key piano-key-black" />
+            }
+        </svg>
+
+        @if (ShowLabels)
+        {
+            @foreach (var wk in WhiteKeys)
+            {
+                <div class="@GetLabelClass(wk.Midi)"
+                     style="left:@(LeftPercent(wk.X).ToString(System.Globalization.CultureInfo.InvariantCulture))%; width:@(WidthPercent.ToString(System.Globalization.CultureInfo.InvariantCulture))%;">
+                    @LetterFor(wk.Midi)
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>Lowest MIDI note shown on the keyboard (a C recommended).</summary>
+    [Parameter] public int LowestMidi { get; set; } = 60;
+
+    /// <summary>Number of octaves to render.</summary>
+    [Parameter] public int Octaves { get; set; } = 2;
+
+    /// <summary>The MIDI note currently sounding/expected, highlighted in the accent color.</summary>
+    [Parameter] public int? ActiveNote { get; set; }
+
+    /// <summary>Pitch class (0-11) of the tonic, highlighted subtly across all octaves shown.</summary>
+    [Parameter] public int? TonicPitchClass { get; set; }
+
+    /// <summary>Whether to draw the letter name (A-G) on each white key.</summary>
+    [Parameter] public bool ShowLabels { get; set; } = true;
+
+    /// <summary>Whether white keys respond to pointer clicks (used by the flashcard quiz).</summary>
+    [Parameter] public bool Clickable { get; set; } = false;
+
+    /// <summary>Raised with the MIDI note number when a white key is clicked (only if Clickable).</summary>
+    [Parameter] public EventCallback<int> OnWhiteKeyClick { get; set; }
+
+    private const double WhiteKeyWidth = 34;
+    private const double BlackKeyWidth = 20;
+
+    private static readonly bool[] IsBlackKeyPattern = { false, true, false, true, false, false, true, false, true, false, true, false };
+    private static readonly string[] LetterNames = { "C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B" };
+
+    private record KeyPos(int Midi, double X);
+
+    private List<KeyPos> WhiteKeys => BuildWhiteKeys();
+    private List<KeyPos> BlackKeys => BuildBlackKeys();
+
+    private double SvgWidth => WhiteKeys.Count > 0 ? WhiteKeys[^1].X + WhiteKeyWidth : 700;
+
+    private double WidthPercent => (WhiteKeyWidth / SvgWidth) * 100.0;
+
+    private double LeftPercent(double x) => (x / SvgWidth) * 100.0;
+
+    private List<KeyPos> BuildWhiteKeys()
+    {
+        var list = new List<KeyPos>();
+        double x = 0;
+        int totalSemitones = Octaves * 12 + 1;
+        for (int i = 0; i < totalSemitones; i++)
+        {
+            int midi = LowestMidi + i;
+            int pc = ((midi % 12) + 12) % 12;
+            if (!IsBlackKeyPattern[pc])
+            {
+                list.Add(new KeyPos(midi, x));
+                x += WhiteKeyWidth;
+            }
+        }
+        return list;
+    }
+
+    private List<KeyPos> BuildBlackKeys()
+    {
+        var list = new List<KeyPos>();
+        double whiteX = 0;
+        int totalSemitones = Octaves * 12 + 1;
+        for (int i = 0; i < totalSemitones; i++)
+        {
+            int midi = LowestMidi + i;
+            int pc = ((midi % 12) + 12) % 12;
+            if (!IsBlackKeyPattern[pc])
+            {
+                whiteX += WhiteKeyWidth;
+            }
+            else
+            {
+                list.Add(new KeyPos(midi, whiteX - (BlackKeyWidth / 2)));
+            }
+        }
+        return list;
+    }
+
+    private string LetterFor(int midi)
+    {
+        int pc = ((midi % 12) + 12) % 12;
+        return LetterNames[pc];
+    }
+
+    private string GetWhiteKeyClass(int midi)
+    {
+        var cls = "piano-key piano-key-white";
+        if (Clickable) cls += " piano-key-clickable";
+        if (ActiveNote == midi) cls += " piano-key-active";
+        else if (TonicPitchClass.HasValue && ((midi % 12) + 12) % 12 == TonicPitchClass.Value) cls += " piano-key-tonic";
+        return cls;
+    }
+
+    private string GetLabelClass(int midi)
+    {
+        var cls = "piano-key-label";
+        if (ActiveNote == midi) cls += " piano-key-label-active";
+        return cls;
+    }
+
+    private async Task OnWhiteKeyClicked(int midi)
+    {
+        if (Clickable)
+        {
+            await OnWhiteKeyClick.InvokeAsync(midi);
+        }
+    }
+}
